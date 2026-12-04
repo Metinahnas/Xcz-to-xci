@@ -1,0 +1,69 @@
+name: Build Debug APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v4
+
+      - name: JDK 17 Kurulumu
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Proje dizinini ve Gradle surumunu tespit et
+        id: find-project
+        run: |
+          if [ -f "settings.gradle.kts" ] || [ -f "settings.gradle" ]; then
+            PROJECT_DIR="."
+          elif [ -f "XczToXciAndroidApp/settings.gradle.kts" ] || [ -f "XczToXciAndroidApp/settings.gradle" ]; then
+            PROJECT_DIR="XczToXciAndroidApp"
+          else
+            FOUND=$(find . -maxdepth 3 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | head -n 1)
+            if [ -z "$FOUND" ]; then
+              echo "HATA: settings.gradle.kts bulunamadi!"
+              exit 1
+            fi
+            PROJECT_DIR=$(dirname "$FOUND")
+          fi
+          echo "project_dir=$PROJECT_DIR" >> $GITHUB_OUTPUT
+
+          DIST_URL=""
+          if [ -f "$PROJECT_DIR/gradle/wrapper/gradle-wrapper.properties" ]; then
+            DIST_URL=$(grep -E '^distributionUrl=' "$PROJECT_DIR/gradle/wrapper/gradle-wrapper.properties" | cut -d'=' -f2- | tr -d '\r' | sed 's/\\:/:/g')
+          fi
+          echo "dist_url=$DIST_URL" >> $GITHUB_OUTPUT
+
+          if [ -f "$PROJECT_DIR/gradlew" ] && [ -f "$PROJECT_DIR/gradle/wrapper/gradle-wrapper.jar" ]; then
+            chmod +x "$PROJECT_DIR/gradlew"
+            echo "build_cmd=./gradlew" >> $GITHUB_OUTPUT
+          else
+            echo "build_cmd=gradle" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Gradle Kurulumu
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          distribution-url: ${{ steps.find-project.outputs.dist_url }}
+
+      - name: Android SDK lisanslarini onayla
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Debug APK Derle
+        working-directory: ${{ steps.find-project.outputs.project_dir }}
+        run: ${{ steps.find-project.outputs.build_cmd }} assembleDebug --no-daemon --stacktrace
+
+      - name: APK Dosyasini Indirilebilir Yap
+        uses: actions/upload-artifact@v4
+        with:
+          name: XczToXciAndroidApp-debug-apk
+          path: ${{ steps.find-project.outputs.project_dir }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
